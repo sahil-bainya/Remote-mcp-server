@@ -1,17 +1,28 @@
-from fastmcp import FastMCP
 import os
 import sqlite3
 import tempfile
+from contextlib import asynccontextmanager, closing
+from datetime import date as Date
+from typing import Annotated
 
-DB_PATH = os.path.join(tempfile.gettempdir(), "expenses.db")
-CATEGORIES_PATH = os.path.join(
-    os.path.dirname(__file__), "categories.json"
+import aiosqlite
+from fastmcp import FastMCP
+from pydantic import Field
+
+DB_PATH = os.getenv(
+    "EXPENSE_DB_PATH",
+    os.path.join(tempfile.gettempdir(), "expenses.db"),
 )
+CATEGORIES_PATH = os.path.join(os.path.dirname(__file__), "categories.json")
+
+Amount = Annotated[float, Field(gt=0, description="Amount spent, above zero")]
+
 mcp = FastMCP("ExpenseTracker")
 
 
 def init_db():
-    with sqlite3.connect(DB_PATH) as c:
+    # Runs once at import, before any event loop exists, so plain sqlite3 is fine
+    with closing(sqlite3.connect(DB_PATH)) as c, c:
         c.execute("""
         CREATE TABLE IF NOT EXISTS expenses(
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -27,49 +38,116 @@ def init_db():
 init_db()
 
 
+@asynccontextmanager
+async def get_db():
+    """Open a connection whose rows can be turned into dicts."""
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        yield db
+
+
 @mcp.tool
-def add_expense(date, amount, category, subcategory="", note=""):
-    """Add a new expense entry to the database"""
-    with sqlite3.connect(DB_PATH) as c:
-        cur = c.execute(
-            "INSERT INTO expenses (date, amount, category, subcategory, note) VALUES (?, ?, ?, ?, ?)",
-            (date, amount, category, subcategory, note),
+async def add_expense(
+    date: Date,
+    amount: Amount,
+    category: str,
+    subcategory: str = "",
+    note: str = "",
+):
+    """Add a new expense entry. Date format: YYYY-MM-DD."""
+    async with get_db() as db:
+        cur = await db.execute(
+            "INSERT INTO expenses (date, amount, category, subcategory, note) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (date.isoformat(), amount, category, subcategory, note),
         )
+        await db.commit()
         return {"status": "ok", "id": cur.lastrowid}
 
 
 @mcp.tool
-def list_expenses(start_date, end_date):
-    """List all expense entries within an inclusive date range"""
-    with sqlite3.connect(DB_PATH) as c:
-        cur = c.execute(
-            "SELECT id,date, amount , category, subcategory, note FROM expenses WHERE date BETWEEN ? AND ? ORDER BY id ASC",
-            (start_date, end_date),
+async def list_expenses(start_date: Date, end_date: Date):
+    """List all expense entries within an inclusive date range."""
+    async with get_db() as db:
+        cur = await db.execute(
+            "SELECT id, date, amount, category, subcategory, note FROM expenses "
+            "WHERE date BETWEEN ? AND ? ORDER BY date, id",
+            (start_date.isoformat(), end_date.isoformat()),
         )
-        cols = [d[0] for d in cur.description]
-        return [dict(zip(cols, r)) for r in cur.fetchall()]
+        return [dict(row) for row in await cur.fetchall()]
 
 
 @mcp.tool
-def summarize(start_date, end_date, category=None):
-    """Summarize expenses by category within an inclusive date range"""
-    with sqlite3.connect(DB_PATH) as c:
-        query = "SELECT category, SUM(amount) as total_amount FROM expenses WHERE date BETWEEN ? AND ?"
-        params = [start_date, end_date]
+async def summarize(start_date: Date, end_date: Date, category: str | None = None):
+    """Total spending and entry count per category within an inclusive date range."""
+    query = (
+        "SELECT category, SUM(amount) AS total_amount, COUNT(*) AS count "
+        "FROM expenses WHERE date BETWEEN ? AND ?"
+    )
+    params = [start_date.isoformat(), end_date.isoformat()]
 
-        if category:
-            query += " AND category = ?"
-            params.append(category)
+    if category:
+        query += " AND category = ? COLLATE NOCASE"
+        params.append(category)
 
-        query += " GROUP BY category order by category ASC"
+    query += " GROUP BY category ORDER BY category"
 
-        cur = c.execute(query, params)
-        cols = [d[0] for d in cur.description]
-        return [dict(zip(cols, r)) for r in cur.fetchall()]
+    async with get_db() as db:
+        cur = await db.execute(query, params)
+        return [dict(row) for row in await cur.fetchall()]
 
 
 @mcp.tool
-def categories():
+async def update_expense(
+    expense_id: int,
+    date: Date | None = None,
+    amount: Amount | None = None,
+    category: str | None = None,
+    subcategory: str | None = None,
+    note: str | None = None,
+):
+    """Update an expense by id. Only the fields provided are changed."""
+    changes = {
+        "date": date.isoformat() if date else None,
+        "amount": amount,
+        "category": category,
+        "subcategory": subcategory,
+        "note": note,
+    }
+    changes = {k: v for k, v in changes.items() if v is not None}
+    if not changes:
+        return {"status": "error", "message": "Nothing to update"}
+
+    # Column names come from the fixed keys above, never from user input
+    columns = ", ".join(f"{k} = ?" for k in changes)
+
+    async with get_db() as db:
+        cur = await db.execute(
+            f"UPDATE expenses SET {columns} WHERE id = ?",
+            (*changes.values(), expense_id),
+        )
+        await db.commit()
+
+    if cur.rowcount == 0:
+        return {"status": "error", "message": f"No expense with id {expense_id}"}
+    return {"status": "ok", "id": expense_id}
+
+
+@mcp.tool
+async def delete_expense(expense_id: int):
+    """Delete an expense by id."""
+    async with get_db() as db:
+        cur = await db.execute("DELETE FROM expenses WHERE id = ?", (expense_id,))
+        await db.commit()
+
+    if cur.rowcount == 0:
+        return {"status": "error", "message": f"No expense with id {expense_id}"}
+    return {"status": "ok", "id": expense_id}
+
+
+@mcp.tool
+async def categories():
+    """List the allowed categories and subcategories. Check before adding."""
     with open(CATEGORIES_PATH, "r", encoding="utf-8") as f:
         return f.read()
 
