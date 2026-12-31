@@ -1,0 +1,57 @@
+{
+  "Food": [
+    "Groceries",
+    "Dining out",
+    "Snacks",
+    "Sweets",
+    "Beverages",
+    "Food delivery",
+    "Other"
+  ],
+  "Transport": [
+    "Fuel",
+    "Parking",
+    "Public transport",
+    "Auto and cab",
+    "Vehicle maintenance",
+    "Other"
+  ],
+  "Bills": [
+    "Mobile recharge",
+    "Internet",
+    "Electricity",
+    "Water",
+    "Gas",
+    "Subscriptions",
+    "Other"
+  ],
+  "Housing": [
+    "Rent",
+    "Maintenance",
+    "Household supplies",
+    "Furnishing",
+    "Other"
+  ],
+  "Health": [
+    "Medicines",
+    "Doctor visit",
+    "Lab tests",
+    "Fitness",
+    "Insurance",
+    "Other"
+  ],
+  "Personal Care": ["Haircut", "Toiletries", "Skincare", "Laundry", "Other"],
+  "Education": [
+    "College fees",
+    "Books",
+    "Stationery",
+    "Online courses",
+    "Exam fees",
+    "Other"
+  ],
+  "Shopping": ["Clothing", "Footwear", "Electronics", "Accessories", "Other"],
+  "Entertainment": ["Outing", "Movies", "Games", "Events", "Other"],
+  "Travel": ["Tickets", "Accommodation", "Local travel", "Other"],
+  "Gifts and Donations": ["Gifts", "Donations", "Other"],
+  "Miscellaneous": ["Uncategorized"]
+}
